@@ -11,9 +11,11 @@
     "migrate": "prisma migrate dev",
     "generate": "prisma generate",
     "studio": "prisma studio",
-    "seed": "prisma db seed"
+    "seed": "prisma db seed",
+    "dev": "node --watch src/server.js", 
+    "start": "node src/server.js"
   },
-  "prisma":{
+  "prisma": {
     "seed": "node prisma/seed.js"
   },
   "devDependencies": {
@@ -21,6 +23,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",
+    "express": "^4.22.3",
     "prisma": "^6.19.3"
   }
 }
