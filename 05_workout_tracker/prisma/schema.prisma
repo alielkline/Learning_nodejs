@@ -1,0 +1,64 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum MuscleGroup {
+  CHEST
+  BACK
+  LEGS
+  SHOULDERS
+  ARMS 
+  CORE
+}
+
+model User {
+  id Int @id @default(autoincrement())
+  email String @unique
+  name String
+  createdAt DateTime @default(now())
+  workouts Workout[]
+}
+
+model Workout {
+  id Int @id @default(autoincrement())
+  title String
+  notes String?
+  performedAt DateTime @default(now())
+  user User @relation(fields: [userId], references: [id], onDelete:Cascade)
+  userId Int
+  entries WorkoutExercise[]
+
+  @@index([userId, performedAt])
+}
+
+model Exercises {
+  id Int @id @default(autoincrement())
+  name String @unique
+  muscleGroup MuscleGroup
+  entries WorkoutExercise[]
+}
+
+model WorkoutExercise {
+  workout Workout @relation(fields: [workoutId], references: [id], onDelete: Cascade)
+  workoutId Int
+  exercise Exercises @relation(fields: [exerciseId], references: [id], onDelete: Restrict)
+  exerciseId Int
+  sets Int
+  reps Int
+  weightKg Float
+
+  @@id([workoutId, exerciseId]) // Compose Primary Key
+  @@index([exerciseId])
+}
+
