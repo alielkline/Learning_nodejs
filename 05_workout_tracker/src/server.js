@@ -296,9 +296,31 @@ app.delete('/users/:id', asyncHandler(async (req, res) => {
   res.status(204).end();
 }));
 
+// Health check for load balancers and orchestrators
+app.get('/health', async (req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.json({ status: 'ok' });
+  } catch (err) {
+    console.error('Health check failed:', err.message);
+    res.status(503).json({ status: 'database_unavailable' });
+  }
+});
+
 app.use(errorHandler);
 
 const PORT = process.env.PORT ?? 3000;
-app.listen(PORT, () => console.log(`Listening on http://localhost:${PORT}`)); 
+const server = app.listen(PORT, () => console.log(`Listening on http://localhost:${PORT}`));
 
+function shutdown(signal) {
+  console.log(`${signal} received: no longer accepting requests`);
+  server.close(async () => {          // waits for in-flight requests to finish
+    await prisma.$disconnect();
+    console.log('Database connections closed');
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(1), 10000).unref();   // don't hang forever
+}
 
+process.on('SIGTERM', () => shutdown('SIGTERM'));   // sent by Docker and most hosts
+process.on('SIGINT', () => shutdown('SIGINT'));     // Ctrl+C
