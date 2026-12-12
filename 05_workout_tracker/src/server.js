@@ -213,6 +213,88 @@ app.get('/users/:id/stats', asyncHandler( async (req, res) => {
     });
 }))
 
+// Create an exercise
+app.post('/exercises', asyncHandler( async (req, res) => {
+    const { name, muscleGroup } = req.body;
+
+    if (typeof name !== 'string' || !name.trim()) throw new HttpError(400, 'name is required');
+    if (!MUSCLE_GROUPS.includes(muscleGroup)) {
+        throw new HttpError(400, `muscleGroup must be one of: ${MUSCLE_GROUPS.join(', ')}`);
+    }
+    const exercise = await prisma.exercises.create({
+        data: {
+            name: name.trim(), 
+            muscleGroup
+        },
+        select: {id: true, name: true, muscleGroup: true},
+    });
+    res.status(201).json(exercise);
+}));
+
+// Merge exericse :id into :targetId, atomically
+app.post('/exercises/:id/merge-into/:targetId', asyncHandler(async (req, res) => {
+    const fromId = Number(req.params.id);
+    const toId = Number(req.params.targetId);
+
+    if (!isPosInt(fromId) || !isPosInt(toId)) throw new HttpError(400, 'ids must be positive integers');
+    if (fromId === toId) throw new HttpError(400, 'cannot merge an exercise into itself');
+
+    const result = await prisma.$transaction(async (tx) => {
+        const from = await tx.exercises.findUnique({ where: {id: fromId} });
+        const to = await tx.exercises.findUnique({ where: {id: toId} });
+
+        if (!from || !to) throw new HttpError(404, 'Exercise not found');
+
+        const entries = await tx.workoutExercise.findMany({ where: {exerciseId: fromId }});
+
+        let moved = 0;
+        let combined = 0;
+
+        for (const entry of entries) {
+            const existing = await tx.workoutExercise.findUnique({
+                where: { workoutId_exerciseId: { workoutId: entry.workoutId, exerciseId: toId } },
+            });
+
+            if (existing) {
+                await tx.workoutExercise.update({
+                    where: { workoutId_exerciseId: { workoutId: entry.workoutId, exerciseId: toId } },
+                    data: {
+                        sets: existing.sets + entry.sets,
+                        reps: Math.max(existing.reps, entry.reps),
+                        weightKg: Math.max(existing.weightKg, entry.weightKg),
+                    }
+                });
+
+                await tx.workoutExercise.delete({
+                    where: { workoutId_exerciseId: { workoutId: entry.workoutId, exerciseId: fromId } },
+                });
+                combined++;
+            } else {
+                await tx.workoutExercise.update({
+                    where: { workoutId_exerciseId: { workoutId: entry.workoutId, exerciseId: fromId } },
+                    data: { exerciseId: toId },
+                });
+                moved++;
+            }
+        }
+
+        // onDelete: Restrict makes this fail (P2003) if any entry still points at the old exercise
+        await tx.exercises.delete({ where: { id: fromId } })
+
+        return { merged: from.name, into: to.name, moved, combined };
+    }, { timeout: 10000 });
+
+    res.json(result);
+}))
+
+// Delete a user: workouts and entries go with them via onDelete: Cascade
+app.delete('/users/:id', asyncHandler(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!isPosInt(id)) throw new HttpError(400, 'id must be a positive integer');
+
+  await prisma.user.delete({ where: { id } });   // missing user -> P2025 -> 404
+  res.status(204).end();
+}));
 
 app.use(errorHandler);
 
