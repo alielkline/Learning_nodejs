@@ -95,6 +95,125 @@ app.get('/workouts/:id', asyncHandler(async (req, res) => {
     res.json(workout);
 }));
 
+const MUSCLE_GROUPS = ['CHEST', 'BACK', 'LEGS', 'SHOULDERS', 'ARMS', 'CORE'];
+
+function parseDate(value, name) {
+    const d = new Date(value);
+    if(Number.isNaN(d.getTime())) throw new HttpError(400, `${name} must be a valid date (e.g. 2026-12-09)`);
+    return d;
+}
+
+// Workout feed: filters + cursor pagination
+app.get('/workouts', asyncHandler(async (req, res) => {
+    const { userId, muscleGroup, from, to, cursor, limit } = req.query;
+
+    const take = limit === undefined ? 10 : Number(limit);
+    if(!Number.isInteger(take) || take < 1 || take > 50) {
+        throw new HttpError(400, 'limit must be an integer between 1 and 50');
+    }
+
+    const where = {};
+
+    if (userId !== undefined) {
+        const id = Number(userId);
+        if (!isPosInt(id)) throw new HttpError(400, 'userId must be a positive integer');
+        where.userId = id;
+    }
+
+    if (muscleGroup !== undefined) {
+        if (!MUSCLE_GROUPS.includes(muscleGroup)) {
+        throw new HttpError(400, `muscleGroup must be one of: ${MUSCLE_GROUPS.join(', ')}`);
+        }
+        // relation filter: workouts that have at least one entry whose exercise is in this group
+        where.entries = { some: { exercise: { muscleGroup } } };
+    }
+
+    if (from !== undefined || to !== undefined) {
+        where.performedAt = {};
+        if (from !== undefined) where.performedAt.gte = parseDate(from, 'from');
+        if (to !== undefined) where.performedAt.lte = parseDate(to, 'to');
+    }
+
+    let cursorId;
+    if (cursor !== undefined) {
+        cursorId = Number(cursor);
+        if (!isPosInt(cursorId)) throw new HttpError(400, 'cursor must be a positive integer');
+    }
+
+    const rows = await prisma.workout.findMany({
+        where,
+        orderBy: { id: 'desc' },            // unique + sequential, newest first
+        take: take + 1,                     // one extra row tells us if another page exists
+        ...(cursorId && { cursor: { id: cursorId }, skip: 1 }), // returns the object on the right side if the cursorId exists and positive
+        select: {
+        id: true,
+        title: true,
+        performedAt: true,
+        user: { select: { id: true, name: true } },
+        _count: { select: { entries: true } },
+        },
+    });
+
+    const hasMore = rows.length > take;
+    const items = hasMore ? rows.slice(0, take) : rows;
+
+    res.json({
+        items,
+        nextCursor: hasMore ? items[items.length - 1].id : null,
+    });
+}));
+
+app.get('/users/:id/stats', asyncHandler( async (req, res) => {
+    const id = Number(req.params.id);
+    if(!isPosInt(id)) throw new HttpError(400, 'id must be a positive integer');
+
+    const user = await prisma.user.findUnique({
+        where: {id},
+        select: {id: true, name: true},
+    });
+    if(!user) throw new HttpError(404, 'User not found');
+
+    const [overall, perExercise] = await Promise.all([
+        prisma.workout.aggregate({
+            where: {userId:id},
+            _count: {_all: true},
+            _min: {performedAt: true},
+            _max: {performedAt: true},
+        }),
+        prisma.workoutExercise.groupBy({
+            by: ['exerciseId'],
+            where: { workout: { userId: id } },   // filters rows BEFORE grouping
+            _count: { _all: true },
+            _sum: { sets: true },
+            _avg: { weightKg: true },
+            _max: { weightKg: true },
+            orderBy: { _sum: { sets: 'desc' } },
+        }),
+    ]);
+
+    // groupBy only returns exerciseId, so look up the names and merge
+    const exercises = await prisma.exercises.findMany({
+        where: { id: { in: perExercise.map((g) => g.exerciseId) } },
+        select: { id: true, name: true, muscleGroup: true },
+    });
+    const byId = new Map(exercises.map((e) => [e.id, e]));
+
+    res.json({
+        user,
+        workouts: overall._count._all,
+        firstWorkoutAt: overall._min.performedAt,
+        lastWorkoutAt: overall._max.performedAt,
+        exercises: perExercise.map((g) => ({
+        exercise: byId.get(g.exerciseId),
+        timesLogged: g._count._all,
+        totalSets: g._sum.sets,
+        avgWeightKg: g._avg.weightKg,
+        heaviestKg: g._max.weightKg,
+        })),
+    });
+}))
+
+
 app.use(errorHandler);
 
 const PORT = process.env.PORT ?? 3000;
