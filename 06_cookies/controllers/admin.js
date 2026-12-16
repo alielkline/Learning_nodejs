@@ -1,12 +1,11 @@
 const Product = require('../models/product');
 
 exports.getAddProduct = (req, res, next) => {
-  const isLoggedIn =  req.get('Cookie').split(';')[1].trim().split('=')[1];
   res.render('admin/edit-product', {
     pageTitle: 'Add Product',
     path: '/admin/add-product',
     editing: false,
-      isAuthenticated: isLoggedIn
+      isAuthenticated: req.session.isLoggedIn 
   });
 };
 
@@ -20,7 +19,7 @@ exports.postAddProduct = (req, res, next) => {
     price: price,
     description: description,
     imageUrl: imageUrl,
-    userId: req.user
+    userId: req.session.user
   });
   product
     .save()
@@ -40,7 +39,6 @@ exports.getEditProduct = (req, res, next) => {
     return res.redirect('/');
   }
   const prodId = req.params.productId;
-  const isLoggedIn =  req.get('Cookie').split(';')[1].trim().split('=')[1];
   Product.findById(prodId)
     .then(product => {
       if (!product) {
@@ -51,7 +49,7 @@ exports.getEditProduct = (req, res, next) => {
         path: '/admin/edit-product',
         editing: editMode,
         product: product,
-        isAuthenticated: isLoggedIn
+        isAuthenticated: req.session.isLoggedIn 
       });
     })
     .catch(err => console.log(err));
