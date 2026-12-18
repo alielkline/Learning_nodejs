@@ -21,6 +21,7 @@ exports.postAddProduct = (req, res, next) => {
     imageUrl: imageUrl,
     userId: req.session.user
   });
+
   product
     .save()
     .then(result => {
@@ -78,7 +79,6 @@ exports.postEditProduct = (req, res, next) => {
 };
 
 exports.getProducts = (req, res, next) => {
-  const isLoggedIn =  req.get('Cookie').split(';')[1].trim().split('=')[1];
   Product.find()
     // .select('title price -_id')
     // .populate('userId', 'name')
@@ -88,7 +88,7 @@ exports.getProducts = (req, res, next) => {
         prods: products,
         pageTitle: 'Admin Products',
         path: '/admin/products',
-        isAuthenticated: isLoggedIn
+        isAuthenticated: req.session.isLoggedIn
       });
     })
     .catch(err => console.log(err));
